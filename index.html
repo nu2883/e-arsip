@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scan ➜ PDF ➜ Upload (Tanpa Simpan di HP)</title>
+  <!-- Bootstrap 5 -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <!-- Icons -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet" />
+  <!-- Vue 2 CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/vue@2.7.14/dist/vue.js"></script>
+  <!-- jsPDF -->
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <style>
+    body{ background:#f6f7fb; }
+    .scan-card{ border:0; border-radius:1rem; box-shadow:0 10px 25px rgba(0,0,0,.06);}    
+    .preview{ max-height:240px; object-fit:contain; border-radius:.75rem; background:#fff; }
+    .page-thumb{ height:120px; object-fit:cover; border-radius:.5rem; border:1px dashed #ced4da; }
+    .btn-soft{ border-radius:999px; padding:.6rem 1rem; }
+    .sticky-footer{ position:sticky; bottom:0; background:#fff; border-top:1px solid #eee; }
+    .badge-soft{ background:#eef2ff; color:#3b5bdb; }
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-expand-lg bg-white shadow-sm">
+    <div class="container">
+      <span class="navbar-brand fw-semibold"><i class="bi bi-camera me-2"></i>Scan ➜ PDF ➜ Upload</span>
+    </div>
+  </nav>
+
+  <main id="app" class="container my-4">
+
+      <h3 class="mb-3">📂 Upload Dokumen ke Google Drive</h3>
+  
+  <table class="table table-bordered">
+    <thead class="thead-light">
+      <tr>
+        <th>No</th>
+        <th>Nama File</th>
+        <th>Aksi</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr v-for="row in rows" v-if="!row['Link Google Drive']">
+        <td>{{ row.No }}</td>
+        <td>{{ row['Nama File'] }}</td>
+        <td>
+          <input type="file" @change="selectFile($event, row)">
+          <button class="btn btn-primary btn-sm ml-2" @click="upload(row)">Upload</button>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  
+  <div v-if="message" class="alert alert-info" v-html="message"></div>
+
+
+    <div class="card scan-card p-3 p-md-4">
+      <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+        <h5 class="mb-0">Pemindaian Dokumen</h5>
+        <div>
+          <span class="badge rounded-pill text-bg-light me-2">Halaman: {{ pages.length }}</span>
+          <span class="badge rounded-pill badge-soft">PDF: {{ pdfSizeLabel }}</span>
+        </div>
+      </div>
+
+      <!-- Step 1: Ambil Foto -->
+      <div class="mb-3">
+        <label class="form-label">Ambil foto dokumen (kamera belakang disarankan)</label>
+        <input class="form-control" type="file" accept="image/*" capture="environment" @change="onPickFile" multiple>
+        <div class="form-text">Tips: ambil di tempat terang, ratakan posisi dokumen. Anda bisa menambah beberapa halaman sekaligus.</div>
+      </div>
+
+      <!-- Pratinjau Halaman -->
+      <div v-if="pages.length" class="row g-3 mb-3">
+        <div class="col-6 col-md-3" v-for="(p, idx) in pages" :key="idx">
+          <div class="position-relative">
+            <img class="w-100 page-thumb" :src="p.dataUrl" :alt="'Halaman '+(idx+1)" />
+            <button class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1" @click="removePage(idx)" title="Hapus halaman">
+              <i class="bi bi-x-lg"></i>
+            </button>
+          </div>
+          <div class="small text-muted mt-1">{{ (idx+1) }} • {{ p.width }}×{{ p.height }}px</div>
+        </div>
+      </div>
+
+      <!-- Step 2: Pengaturan -->
+      <div class="row g-3 mb-3">
+        <div class="col-md-4">
+          <label class="form-label">Ukuran Kertas PDF</label>
+          <select v-model="paper" class="form-select">
+            <option value="a4">A4 (210×297 mm)</option>
+            <option value="letter">Letter (216×279 mm)</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Kualitas Kompresi</label>
+          <select v-model.number="jpegQuality" class="form-select">
+            <option :value="0.6">Ringan (0.6)</option>
+            <option :value="0.8">Sedang (0.8)</option>
+            <option :value="0.92">Tinggi (0.92)</option>
+          </select>
+          <div class="form-text">Semakin tinggi kualitas ⇒ ukuran PDF lebih besar.</div>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Nama Berkas</label>
+          <input v-model="fileBase" class="form-control" placeholder="mis. SPPD_2025_Januari_ProgramA">
+        </div>
+      </div>
+
+      <!-- Step 3: Aksi -->
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <button class="btn btn-primary btn-soft" :disabled="!pages.length || building" @click="buildPdf()">
+          <span v-if="!building"><i class="bi bi-filetype-pdf me-2"></i>Buat PDF</span>
+          <span v-else><span class="spinner-border spinner-border-sm me-2"></span>Menyusun PDF…</span>
+        </button>
+        <a v-if="pdfUrl" :href="pdfUrl" target="_blank" class="btn btn-outline-secondary btn-soft">
+          <i class="bi bi-eye me-2"></i>Pratinjau PDF
+        </a>
+        <button class="btn btn-success btn-soft" :disabled="!pdfBlob || uploading || !uploadUrl" @click="uploadPdf()">
+          <span v-if="!uploading"><i class="bi bi-cloud-arrow-up me-2"></i>Unggah ke Server</span>
+          <span v-else><span class="spinner-border spinner-border-sm me-2"></span>Mengunggah…</span>
+        </button>
+        <a v-if="pdfBlob" :href="downloadUrl" :download="finalFilename" class="btn btn-outline-dark btn-soft">
+          <i class="bi bi-download me-2"></i>Simpan Lokal (opsional)
+        </a>
+        <button class="btn btn-outline-danger btn-soft ms-auto" :disabled="!pages.length && !pdfBlob" @click="resetAll">
+          <i class="bi bi-trash3 me-2"></i>Bersihkan
+        </button>
+      </div>
+
+      <!-- Endpoint Upload -->
+      <div class="mb-2 p-3 rounded bg-light">
+        <label class="form-label fw-semibold mb-1"><i class="bi bi-gear me-2"></i>Endpoint Upload</label>
+        <input v-model.trim="uploadUrl" class="form-control" placeholder="https://server-anda/upload">
+        <div class="form-text">
+          Aplikasi ini tidak menyimpan berkas di HP. PDF dibuat di memori lalu diunggah via <code>fetch</code> ke endpoint Anda.
+          Siapkan endpoint POST yang menerima <code>multipart/form-data</code> dengan field <code>file</code>.
+        </div>
+      </div>
+
+      <div v-if="message" class="alert mt-3" :class="messageClass" role="alert">{{ message }}</div>
+    </div>
+  </main>
+
+  <footer class="sticky-footer py-3">
+    <div class="container d-flex justify-content-between align-items-center small">
+      <div>© 2025 • Scan ➜ PDF ➜ Upload</div>
+      <div class="text-muted">Semua pemrosesan dilakukan di sisi klien (browser).</div>
+    </div>
+  </footer>
+
+  <script>
+    new Vue({
+      el: '#app',
+      data: {
+        pages: [], // {dataUrl, width, height}
+        paper: 'a4',
+        jpegQuality: 0.8,
+        fileBase: 'Dokumen',
+        building: false,
+        pdfBlob: null,
+        pdfUrl: '',
+        uploading: false,
+        uploadUrl: '',
+        message: '',
+        messageClass: 'alert-info',
+            apiUrl: "https://script.google.com/macros/s/AKfycbzGrtGnOf9s3jyQzPBcGJXplOk4P6IiCjosuBisK6FINQLBRO86ZkluqFpi8YB-hk5zrQ/exec", // Ganti dengan URL Web App kamu
+    rows: [],
+    files: {},
+    message: ""
+      },
+        mounted() {
+    this.fetchData();
+  },
+      computed: {
+        pdfSizeLabel(){
+          if(!this.pdfBlob) return '—';
+          const kb = (this.pdfBlob.size/1024).toFixed(0);
+          return kb + ' KB';
+        },
+        finalFilename(){
+          const ts = new Date().toISOString().replace(/[:T]/g,'-').slice(0,19);
+          return (this.fileBase || 'Dokumen') + '_' + ts + '.pdf';
+        },
+        downloadUrl(){ return this.pdfUrl; }
+      },
+      methods: {
+            // ambil data spreadsheet
+    fetchData() {
+      fetch(this.apiUrl)
+        .then(res => res.json())
+        .then(data => { this.rows = data; })
+        .catch(err => { console.error("Gagal ambil data:", err); });
+    },
+        async onPickFile(e){
+          const files = Array.from(e.target.files || []);
+          for(const f of files){
+            await this.addImageFile(f);
+          }
+          e.target.value = '';
+        },
+        addImageFile(file){
+          return new Promise((resolve)=>{
+            const img = new Image();
+            img.onload = () => {
+              // Kompres sederhana via canvas (maks lebar 1600px)
+              const maxW = 1600;
+              const scale = img.width > maxW ? maxW / img.width : 1;
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.round(img.width * scale);
+              canvas.height = Math.round(img.height * scale);
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              const dataUrl = canvas.toDataURL('image/jpeg', this.jpegQuality);
+              this.pages.push({ dataUrl, width: canvas.width, height: canvas.height });
+              resolve();
+            };
+            img.onerror = () => resolve();
+            img.src = URL.createObjectURL(file);
+          });
+        },
+        async buildPdf(){
+          if(!this.pages.length) return;
+          this.message = '';
+          this.pdfBlob = null;
+          this.pdfUrl = '';
+          this.building = true;
+          try{
+            const { jsPDF } = window.jspdf;
+            const unit = 'mm';
+            const format = this.paper === 'a4' ? 'a4' : 'letter';
+            let doc = new jsPDF({ unit, format, compressPdf: true });
+
+            for(let i=0;i<this.pages.length;i++){
+              const p = this.pages[i];
+              // Hitung skala agar pas di kertas dengan margin
+              const pageW = doc.internal.pageSize.getWidth();
+              const pageH = doc.internal.pageSize.getHeight();
+              const margin = 8; // mm
+              const maxWmm = pageW - margin*2;
+              const maxHmm = pageH - margin*2;
+
+              // Rasio gambar
+              const imgRatio = p.width / p.height;
+              const pageRatio = maxWmm / maxHmm;
+              let w = maxWmm, h = maxHmm;
+              if(imgRatio > pageRatio){
+                // Lebar membatasi
+                h = w / imgRatio;
+              } else {
+                // Tinggi membatasi
+                w = h * imgRatio;
+              }
+              const x = (pageW - w)/2;
+              const y = (pageH - h)/2;
+
+              if(i>0) doc.addPage();
+              doc.addImage(p.dataUrl, 'JPEG', x, y, w, h);
+            }
+            const blob = doc.output('blob');
+            this.pdfBlob = blob;
+            if(this.pdfUrl) URL.revokeObjectURL(this.pdfUrl);
+            this.pdfUrl = URL.createObjectURL(blob);
+            this.message = 'PDF siap. Anda dapat pratinjau atau unggah.';
+            this.messageClass = 'alert-success';
+          } catch(err){
+            console.error(err);
+            this.message = 'Gagal menyusun PDF.';
+            this.messageClass = 'alert-danger';
+          } finally {
+            this.building = false;
+          }
+        },
+        async uploadPdf(){
+          if(!this.uploadUrl || !this.pdfBlob) return;
+          this.uploading = true;
+          this.message = '';
+          try{
+            const fd = new FormData();
+            fd.append('file', this.pdfBlob, this.finalFilename);
+            const res = await fetch(this.uploadUrl, { method:'POST', body: fd });
+            if(!res.ok) throw new Error('HTTP '+res.status);
+            this.message = 'Unggah berhasil. Server merespons: ' + (await res.text());
+            this.messageClass = 'alert-success';
+          } catch(err){
+            console.error(err);
+            this.message = 'Unggah gagal: ' + err.message + '. Pastikan endpoint POST menerima multipart field "file".';
+            this.messageClass = 'alert-danger';
+          } finally {
+            this.uploading = false;
+          }
+        },
+        removePage(idx){
+          this.pages.splice(idx,1);
+        },
+        resetAll(){
+          this.pages = [];
+          this.pdfBlob = null;
+          if(this.pdfUrl) URL.revokeObjectURL(this.pdfUrl);
+          this.pdfUrl = '';
+          this.message='';
+        }
+      }
+    });
+  </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
